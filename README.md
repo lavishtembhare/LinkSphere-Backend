@@ -14,86 +14,75 @@ LinkSphere is designed as a stateless, framework-agnostic REST API tailored for 
 ---
 
 ## Architecture Flow
+```mermaid
+graph TB
+    subgraph Ingress ["1. Ingress Layer"]
+        Client["Web / API Client"]
+        Visitor["Redirect Traffic"]
+        Ping["Self-Ping Scheduler"]
+    end
 
-┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
-│                                   INGRESS & TRAFFIC SOURCES                                     │
-│                                                                                                 │
-│    ┌─────────────────────────┐    ┌─────────────────────────┐    ┌─────────────────────────┐    │
-│    │     API / Web Client    │    │    Short-Link Visitor   │    │   Self-Ping Scheduler   │    │
-│    │   (Auth, Mgmt, Search)  │    │     (Redirect Traffic)  │    │  (Prevent Dyno Sleep)   │    │
-│    └────────────┬────────────┘    └────────────┬────────────┘    └────────────┬────────────┘    │
-└─────────────────┼──────────────────────────────┼──────────────────────────────┼─────────────────┘
-                  │                              │                              │
-                  ▼                              │                              ▼
-┌──────────────────────────────────────────┐     │               ┌──────────────────────────────┐
-│       SECURITY & AUTH GATEWAY            │     │               │        HEALTH PROBE          │
-│                                          │     │               │                              │
-│  ┌────────────────────────────────────┐  │     │               │  ┌────────────────────────┐  │
-│  │   Spring Security Filter Chain     │  │     │               │  │  GET /health Endpoint  │  │
-│  └─────────────────┬──────────────────┘  │     │               │  └────────────────────────┘  │
-│                    ▼                     │     │               └──────────────────────────────┘
-│  ┌────────────────────────────────────┐  │     │
-│  │     JWT Token Authenticator        │  │     │
-│  └─────────────────┬──────────────────┘  │     │
-│                    ▼                     │     │
-│  ┌────────────────────────────────────┐  │     │
-│  │  In-DB Session Pointer Validator   │  │     │
-│  │  (O(1) Immediate Token Revocation) │  │     │
-│  └─────────────────┬──────────────────┘  │     │
-└────────────────────┼─────────────────────┘     │
-                     │                           │
-                     ▼                           ▼
-┌───────────────────────────────────────────────────────────────────────────────────────────────┐
-│                               API & DISPATCH CONTROLLER LAYER                                 │
-│                                                                                               │
-│   ┌────────────────────────┐    ┌────────────────────────┐    ┌───────────────────────────┐   │
-│   │    Auth Controller     │    │     URL Controller     │    │    Redirect Controller    │   │
-│   │  /api/auth/public/*    │    │       /api/urls/*      │    │        /{shortUrl}        │   │
-│   └───────────┬────────────┘    └───────────┬────────────┘    └─────────────┬─────────────┘   │
-└───────────────┼─────────────────────────────┼───────────────────────────────┼─────────────────┘
-                │                             │                               │
-                │                             ▼                               ▼
-┌───────────────┼───────────────────────────────────────────────────────────────────────────────┐
-│               │                  CORE APPLICATION & DEFENSE LAYER                             │
-│               │                                                                               │
-│               │   ┌────────────────────────────────┐   ┌──────────────────────────────────┐   │
-│               │   │     Link Management Engine     │   │      Abuse & Defense Engine      │   │
-│               │   │  • Fail-Closed Phishing Check  │   │  • User-Agent Pattern Filter     │   │
-│               │   │  • Fail-Open Slug Generator    │   │  • Sliding-Window Rate Limiter   │   │
-│               │   │  • Random Base62 Fallback      │   │  • DDoS Auto-Quarantine (403)    │   │
-│               │   └───────────────┬────────────────┘   └────────────────┬─────────────────┘   │
-│               │                   │                                     │                     │
-│               │   ┌───────────────┴────────────────┐                    │                     │
-│               │   │    Analytics & Search Engine   │                    │                     │
-│               │   │  • Time-Series Aggregations    │                    │                     │
-│               │   │  • Natural Language Search     │                    │                     │
-│               │   └───────────────┬────────────────┘                    │                     │
-└───────────────┼───────────────────┼─────────────────────────────────────┼─────────────────────┘
-                │                   │                                     │
-                │                   ▼ (Triggers async jobs)               ▼ (Triggers on surge)
-┌───────────────┼───────────────────────────────────────────────────────────────────────────────┐
-│               │                   BOUNDED ASYNC WORKER POOL                                   │
-│               │                      (taskExecutor)                                           │
-│               │                                                                               │
-│               │   ┌────────────────────────────────┐   ┌──────────────────────────────────┐   │
-│               │   │     Jsoup Metadata Scraper     │   │     AI Incident Autopsy Worker   │   │
-│               │   │  (OpenGraph / Meta Hydration)  │   │  (Traffic Entropy Analysis)      │   │
-│               │   └───────────────┬────────────────┘   └────────────────┬─────────────────┘   │
-└───────────────┼───────────────────┼─────────────────────────────────────┼─────────────────────┘
-                │                   │                                     │
-                ▼                   ▼                                     ▼
-┌───────────────────────────────────────────────────────────────────────────────────────────────┐
-│                                 EXTERNAL SERVICES & STORAGE                                   │
-│                                                                                               │
-│  ┌─────────────────────────┐  ┌─────────────────────────┐  ┌───────────────────────────────┐  │
-│  │   Neon Serverless DB    │  │     Groq Cloud API      │  │     Destination Webpage       │  │
-│  │  (PostgreSQL + Hikari)  │  │   (gpt-oss-120b Model)  │  │  (302 Target & Scraping Site) │  │
-│  │  • Active Sessions      │  │  • URL Phishing Screen  │  └───────────────────────────────┘  │
-│  │  • Shortened Links      │  │  • Semantic Slugs       │                                     │
-│  │  • Click History Logs   │  │  • Incident Writeups    │                                     │
-│  └─────────────────────────┘  └─────────────────────────┘                                     │
-└───────────────────────────────────────────────────────────────────────────────────────────────┘
+    subgraph Security ["2. Security Gateway"]
+        AuthFilter["Spring Security Filter"]
+        JWT["JWT Authenticator"]
+        Session["Session Pointer Check<br/>(O(1) Invalidation)"]
+    end
 
+    subgraph Controllers ["3. Controller Layer"]
+        AuthCtrl["Auth Controller"]
+        UrlCtrl["URL Controller"]
+        RedirCtrl["Redirect Controller"]
+        HealthCtrl["Health Probe"]
+    end
+
+    subgraph Core ["4. Core Engine & Abuse Defense"]
+        UrlEngine["URL Orchestrator<br/>• Phishing Screen (Fail-Closed)<br/>• Slug Generator (Fail-Open)"]
+        AbuseEngine["Abuse Engine<br/>• Bot Pattern Check<br/>• DDoS Auto-Quarantine"]
+        AnalyticsEngine["Analytics & Search<br/>• Click Aggregations<br/>• Semantic Search"]
+    end
+
+    subgraph Async ["5. Bounded Async Pool"]
+        JsoupTask["Jsoup Preview Scraper"]
+        IncidentTask["AI Incident Autopsy Worker"]
+    end
+
+    subgraph Storage ["6. Persistence & External APIs"]
+        Groq["Groq Cloud API<br/>(gpt-oss-120b)"]
+        Neon[("Neon PostgreSQL<br/>(HikariCP Pool)")]
+        TargetSite["Target Webpage"]
+    end
+
+    %% Ingress routes
+    Client --> AuthFilter
+    Visitor --> RedirCtrl
+    Ping --> HealthCtrl
+
+    %% Security flow
+    AuthFilter --> JWT --> Session --> Neon
+    JWT --> UrlCtrl
+    Client --> AuthCtrl
+
+    %% Application core flow
+    UrlCtrl --> UrlEngine
+    UrlCtrl --> AnalyticsEngine
+    RedirCtrl --> AbuseEngine
+
+    %% AI & Async bindings
+    UrlEngine --> Groq
+    UrlEngine --> Neon
+    UrlEngine -.-> JsoupTask
+
+    AbuseEngine --> TargetSite
+    AbuseEngine --> Neon
+    AbuseEngine -.-> IncidentTask
+
+    AnalyticsEngine --> Neon
+    AnalyticsEngine -.-> Groq
+
+    JsoupTask --> TargetSite
+    JsoupTask -.-> Groq
+    IncidentTask -.-> Groq
+```
 ---
 
 ## Key Features
