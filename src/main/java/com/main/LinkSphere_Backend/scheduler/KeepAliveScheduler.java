@@ -17,7 +17,7 @@ public class KeepAliveScheduler {
         this.webClient = webClientBuilder.build();
     }
 
-    @Scheduled(fixedRate = 5 * 60 * 1000)
+    @Scheduled(fixedRate = 14 * 60 * 1000 + 45 * 1000)
     public void pingSelf() {
         if (selfPingUrl == null || selfPingUrl.isBlank()) {
             return;
