@@ -1,8 +1,11 @@
 package com.main.LinkSphere_Backend.sevice;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.main.LinkSphere_Backend.ai.ClickSummaryService;
+import com.main.LinkSphere_Backend.ai.GroqService;
 import com.main.LinkSphere_Backend.ai.LinkPreviewService;
 import com.main.LinkSphere_Backend.ai.LinkSearchService;
+import com.main.LinkSphere_Backend.ai.ThreatAnalysisService;
 import com.main.LinkSphere_Backend.ai.UrlSafetyService;
 import com.main.LinkSphere_Backend.dto.ClickEventDTO;
 import com.main.LinkSphere_Backend.dto.UrlMappingDTO;
@@ -11,15 +14,25 @@ import com.main.LinkSphere_Backend.models.UrlMapping;
 import com.main.LinkSphere_Backend.models.User;
 import com.main.LinkSphere_Backend.repo.ClickEventRepository;
 import com.main.LinkSphere_Backend.repo.UrlMappingRepository;
+import com.main.LinkSphere_Backend.security.BotDetectionService;
 import lombok.AllArgsConstructor;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
 @Service
@@ -31,14 +44,38 @@ public class UrlMappingService {
     private LinkPreviewService linkPreviewService;
     private ClickSummaryService clickSummaryService;
     private LinkSearchService linkSearchService;
+    private GroqService groqService;
+    private StringRedisTemplate redisTemplate;
+    private BotDetectionService botDetectionService;
+    private ThreatAnalysisService threatAnalysisService;
+
+    public record LinkLookup(Long id, boolean exists, boolean active, String originalUrl, String disabledReason) {}
 
     private static final String CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    private static final Set<String> RESERVED_SLUGS = Set.of("health", "api", "error", "swagger-ui", "v3");
+
+    private static final String CACHE_PREFIX = "link:";
+    private static final Duration TTL_ACTIVE = Duration.ofMinutes(10);
+    private static final Duration TTL_DISABLED = Duration.ofSeconds(30);
+    private static final Duration TTL_NOT_FOUND = Duration.ofSeconds(60);
+    private static final long REDIS_BACKOFF_MS = 30_000;
+
     private final SecureRandom random = new SecureRandom();
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final AtomicLong redisPausedUntil = new AtomicLong(0);
 
     public UrlMappingDTO createShortUrl(String originalUrl, User user) {
-        urlSafetyService.assertSafe(originalUrl);
+        CompletableFuture<String> slugFuture = CompletableFuture.supplyAsync(
+                () -> groqService.generateText(buildSlugPrompt(originalUrl)));
 
-        String shortUrl = generateShortUrl();
+        try {
+            urlSafetyService.assertSafe(originalUrl);
+        } catch (RuntimeException e) {
+            slugFuture.cancel(true);
+            throw e;
+        }
+
+        String shortUrl = resolveShortUrl(cleanSlug(awaitSlug(slugFuture)));
 
         UrlMapping urlMapping = new UrlMapping();
         urlMapping.setOriginalUrl(originalUrl);
@@ -47,10 +84,45 @@ public class UrlMappingService {
         urlMapping.setCreatedDate(LocalDateTime.now());
         UrlMapping savedUrlMapping = urlMappingRepository.save(urlMapping);
 
+        evictFromCache(shortUrl);
+
         linkPreviewService.generateAndSavePreview(savedUrlMapping.getId());
-        linkPreviewService.upgradeToSmartSlug(savedUrlMapping.getId(), originalUrl);
 
         return convertToDto(savedUrlMapping);
+    }
+
+    private String buildSlugPrompt(String originalUrl) {
+        return "Generate a short, memorable, URL-safe slug (2-4 words, lowercase, "
+                + "hyphen-separated, no special characters) that represents the destination "
+                + "of this URL. Respond with ONLY the slug, nothing else.\n\nURL: " + originalUrl;
+    }
+
+    private String awaitSlug(CompletableFuture<String> slugFuture) {
+        try {
+            return slugFuture.get(3, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (ExecutionException | TimeoutException e) {
+            slugFuture.cancel(true);
+            return null;
+        }
+    }
+
+    private String cleanSlug(String rawSlug) {
+        if (rawSlug == null || rawSlug.isBlank()) return null;
+        String cleaned = rawSlug.trim().toLowerCase().replaceAll("[^a-z0-9-]", "").replaceAll("-{2,}", "-");
+        if (cleaned.isBlank() || cleaned.length() > 30 || RESERVED_SLUGS.contains(cleaned)) return null;
+        return cleaned;
+    }
+
+    private String resolveShortUrl(String smartSlug) {
+        if (smartSlug != null) {
+            if (urlMappingRepository.findByShortUrl(smartSlug) == null) return smartSlug;
+            String withSuffix = smartSlug + "-" + generateShortUrl().substring(0, 4);
+            if (urlMappingRepository.findByShortUrl(withSuffix) == null) return withSuffix;
+        }
+        return generateShortUrl();
     }
 
     private String generateShortUrl() {
@@ -61,7 +133,7 @@ public class UrlMappingService {
         return shortUrl.toString();
     }
 
-    private UrlMappingDTO convertToDto(UrlMapping urlMapping){
+    private UrlMappingDTO convertToDto(UrlMapping urlMapping) {
         UrlMappingDTO dto = new UrlMappingDTO();
         dto.setId(urlMapping.getId());
         dto.setOriginalUrl(urlMapping.getOriginalUrl());
@@ -74,6 +146,59 @@ public class UrlMappingService {
         dto.setActive(urlMapping.isActive());
         dto.setDisabledReason(urlMapping.getDisabledReason());
         return dto;
+    }
+
+    public LinkLookup lookupForRedirect(String shortUrl) {
+        String key = CACHE_PREFIX + shortUrl;
+
+        LinkLookup cached = readFromCache(key);
+        if (cached != null) return cached;
+
+        UrlMapping mapping = urlMappingRepository.findByShortUrl(shortUrl);
+        LinkLookup lookup = (mapping == null)
+                ? new LinkLookup(null, false, false, null, null)
+                : new LinkLookup(mapping.getId(), true, mapping.isActive(), mapping.getOriginalUrl(), mapping.getDisabledReason());
+
+        writeToCache(key, lookup);
+        return lookup;
+    }
+
+    @Async
+    public void recordClickAsync(Long urlMappingId, String ipAddress, String userAgent) {
+        UrlMapping urlMapping = urlMappingRepository.findById(urlMappingId).orElse(null);
+        if (urlMapping == null || !urlMapping.isActive()) return;
+
+        boolean suspicious = botDetectionService.isSuspicious(urlMapping, ipAddress, userAgent);
+
+        ClickEvent clickEvent = new ClickEvent();
+        clickEvent.setUrlMapping(urlMapping);
+        clickEvent.setClickDate(LocalDateTime.now());
+        clickEvent.setIpAddress(ipAddress);
+        clickEvent.setUserAgent(userAgent);
+        clickEvent.setSuspicious(suspicious);
+        clickEventRepository.save(clickEvent);
+
+        if (!suspicious) {
+            urlMapping.setClickCount(urlMapping.getClickCount() + 1);
+        }
+
+        boolean burstDetected = botDetectionService.isUnderBurstAttack(urlMapping);
+        if (burstDetected) {
+            urlMapping.setActive(false);
+        }
+
+        urlMappingRepository.save(urlMapping);
+
+        if (burstDetected) {
+            evictFromCache(urlMapping.getShortUrl());
+            threatAnalysisService.analyzeAndExplain(urlMapping.getId());
+        }
+    }
+
+    public void disableDueToAbuse(UrlMapping urlMapping) {
+        urlMapping.setActive(false);
+        urlMappingRepository.save(urlMapping);
+        evictFromCache(urlMapping.getShortUrl());
     }
 
     public List<UrlMappingDTO> getUrlsByUser(User user) {
@@ -122,7 +247,9 @@ public class UrlMappingService {
         if (active) {
             urlMapping.setDisabledReason(null);
         }
-        return convertToDto(urlMappingRepository.save(urlMapping));
+        UrlMappingDTO result = convertToDto(urlMappingRepository.save(urlMapping));
+        evictFromCache(shortUrl);
+        return result;
     }
 
     @Transactional
@@ -131,6 +258,46 @@ public class UrlMappingService {
         if (urlMapping == null) return false;
         clickEventRepository.deleteByUrlMapping(urlMapping);
         urlMappingRepository.delete(urlMapping);
+        evictFromCache(shortUrl);
         return true;
+    }
+
+    public void evictFromCache(String shortUrl) {
+        if (!redisAvailable()) return;
+        try {
+            redisTemplate.delete(CACHE_PREFIX + shortUrl);
+        } catch (Exception e) {
+            pauseRedis(e);
+        }
+    }
+
+    private boolean redisAvailable() {
+        return System.currentTimeMillis() >= redisPausedUntil.get();
+    }
+
+    private void pauseRedis(Exception e) {
+        redisPausedUntil.set(System.currentTimeMillis() + REDIS_BACKOFF_MS);
+        System.err.println("Redis unavailable, bypassing cache for 30s: " + e.getMessage());
+    }
+
+    private LinkLookup readFromCache(String key) {
+        if (!redisAvailable()) return null;
+        try {
+            String json = redisTemplate.opsForValue().get(key);
+            return json == null ? null : objectMapper.readValue(json, LinkLookup.class);
+        } catch (Exception e) {
+            pauseRedis(e);
+            return null;
+        }
+    }
+
+    private void writeToCache(String key, LinkLookup lookup) {
+        if (!redisAvailable()) return;
+        try {
+            Duration ttl = !lookup.exists() ? TTL_NOT_FOUND : (lookup.active() ? TTL_ACTIVE : TTL_DISABLED);
+            redisTemplate.opsForValue().set(key, objectMapper.writeValueAsString(lookup), ttl);
+        } catch (Exception e) {
+            pauseRedis(e);
+        }
     }
 }

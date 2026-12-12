@@ -6,6 +6,7 @@ import com.main.LinkSphere_Backend.models.ClickEvent;
 import com.main.LinkSphere_Backend.models.UrlMapping;
 import com.main.LinkSphere_Backend.repo.ClickEventRepository;
 import com.main.LinkSphere_Backend.repo.UrlMappingRepository;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
@@ -17,15 +18,21 @@ import java.util.stream.Collectors;
 @Service
 public class ThreatAnalysisService {
 
+    private static final String CACHE_PREFIX = "link:";
+
     private final GroqService groqService;
     private final ClickEventRepository clickEventRepository;
     private final UrlMappingRepository urlMappingRepository;
+    private final StringRedisTemplate redisTemplate;
 
-    public ThreatAnalysisService(GroqService groqService, ClickEventRepository clickEventRepository,
-                                 UrlMappingRepository urlMappingRepository) {
+    public ThreatAnalysisService(GroqService groqService,
+                                 ClickEventRepository clickEventRepository,
+                                 UrlMappingRepository urlMappingRepository,
+                                 StringRedisTemplate redisTemplate) {
         this.groqService = groqService;
         this.clickEventRepository = clickEventRepository;
         this.urlMappingRepository = urlMappingRepository;
+        this.redisTemplate = redisTemplate;
     }
 
     /** Fires once, right after a burst trips the link off — not per click. */
@@ -55,6 +62,12 @@ public class ThreatAnalysisService {
         String response = groqService.generateText(prompt);
         mapping.setDisabledReason(extractExplanation(response, recentClicks.size(), distinctIps.size()));
         urlMappingRepository.save(mapping);
+
+        try {
+            redisTemplate.delete(CACHE_PREFIX + mapping.getShortUrl());
+        } catch (Exception e) {
+            System.err.println("Failed to evict cache after threat analysis: " + e.getMessage());
+        }
     }
 
     private String extractExplanation(String response, int clickCount, int ipCount) {

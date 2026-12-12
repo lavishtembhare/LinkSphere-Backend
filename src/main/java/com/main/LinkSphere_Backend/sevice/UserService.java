@@ -35,9 +35,10 @@ public class UserService {
     private RefreshTokenService refreshTokenService;
     private UrlMappingRepository urlMappingRepository;
     private ClickEventRepository clickEventRepository;
+    private UrlMappingService urlMappingService;
 
     @Transactional
-    public User registerUser(User user){
+    public User registerUser(User user) {
         if (userRepository.existsByUsername(user.getUsername())) {
             throw new DuplicateUsernameException("Username '" + user.getUsername() + "' is already taken.");
         }
@@ -53,12 +54,12 @@ public class UserService {
         }
     }
 
-    public JwtAuthenticationResponse authenticateUser(LoginRequest loginRequest){
-        Authentication authentication=authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(loginRequest.getUsername(),loginRequest.getPassword()));
+    public JwtAuthenticationResponse authenticateUser(LoginRequest loginRequest) {
+        Authentication authentication = authenticationManager.authenticate(
+                new UsernamePasswordAuthenticationToken(loginRequest.getUsername(), loginRequest.getPassword()));
         SecurityContextHolder.getContext().setAuthentication(authentication);
-        UserDetailsImpl userDetails= (UserDetailsImpl) authentication.getPrincipal();
-        String jwt=jwtUtils.generateToken(userDetails);
+        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        String jwt = jwtUtils.generateToken(userDetails);
 
         User user = userRepository.findByUsername(loginRequest.getUsername())
                 .orElseThrow(() -> new UsernameNotFoundException("User not found"));
@@ -70,7 +71,7 @@ public class UserService {
 
     public User findByUsername(String name) {
         return userRepository.findByUsername(name).orElseThrow(
-                ()->new UsernameNotFoundException("User not Found")
+                () -> new UsernameNotFoundException("User not Found")
         );
     }
 
@@ -113,8 +114,6 @@ public class UserService {
         userRepository.save(user);
     }
 
-    // ---------- Forgot password — no email sent, matches username + email on file ----------
-
     public void resetPasswordWithoutEmail(String username, String email, String newPassword) {
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new InvalidCredentialsException("Username and email do not match our records."));
@@ -128,8 +127,6 @@ public class UserService {
         refreshTokenService.deleteAllForUser(user);
     }
 
-    // ---------- Account deletion — password confirmation only ----------
-
     @Transactional
     public void deleteAccount(String username, String password) {
         User user = findByUsername(username);
@@ -140,6 +137,7 @@ public class UserService {
         List<UrlMapping> urlMappings = urlMappingRepository.findByUser(user);
         for (UrlMapping mapping : urlMappings) {
             clickEventRepository.deleteByUrlMapping(mapping);
+            urlMappingService.evictFromCache(mapping.getShortUrl());
         }
         urlMappingRepository.deleteAll(urlMappings);
 
