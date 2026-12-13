@@ -9,6 +9,7 @@ import com.main.LinkSphere_Backend.ai.ThreatAnalysisService;
 import com.main.LinkSphere_Backend.ai.UrlSafetyService;
 import com.main.LinkSphere_Backend.dto.ClickEventDTO;
 import com.main.LinkSphere_Backend.dto.UrlMappingDTO;
+import com.main.LinkSphere_Backend.events.ClickRecordedEvent;
 import com.main.LinkSphere_Backend.models.ClickEvent;
 import com.main.LinkSphere_Backend.models.UrlMapping;
 import com.main.LinkSphere_Backend.models.User;
@@ -17,6 +18,7 @@ import com.main.LinkSphere_Backend.repo.UrlMappingRepository;
 import com.main.LinkSphere_Backend.security.BotDetectionService;
 import lombok.AllArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -48,6 +50,7 @@ public class UrlMappingService {
     private StringRedisTemplate redisTemplate;
     private BotDetectionService botDetectionService;
     private ThreatAnalysisService threatAnalysisService;
+    private KafkaTemplate<String, String> kafkaTemplate;
 
     public record LinkLookup(Long id, boolean exists, boolean active, String originalUrl, String disabledReason) {}
 
@@ -55,13 +58,14 @@ public class UrlMappingService {
     private static final Set<String> RESERVED_SLUGS = Set.of("health", "api", "error", "swagger-ui", "v3");
 
     private static final String CACHE_PREFIX = "link:";
+    private static final String KAFKA_CLICKS_TOPIC = "link-clicks";
     private static final Duration TTL_ACTIVE = Duration.ofMinutes(10);
     private static final Duration TTL_DISABLED = Duration.ofSeconds(30);
     private static final Duration TTL_NOT_FOUND = Duration.ofSeconds(60);
     private static final long REDIS_BACKOFF_MS = 30_000;
 
     private final SecureRandom random = new SecureRandom();
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
     private final AtomicLong redisPausedUntil = new AtomicLong(0);
 
     public UrlMappingDTO createShortUrl(String originalUrl, User user) {
@@ -189,6 +193,21 @@ public class UrlMappingService {
 
         urlMappingRepository.save(urlMapping);
 
+        // Best-effort live push to Kafka
+        try {
+            ClickRecordedEvent event = new ClickRecordedEvent(
+                    urlMapping.getUser().getUsername(),
+                    urlMapping.getShortUrl(),
+                    clickEvent.getClickDate(),
+                    suspicious,
+                    urlMapping.getClickCount());
+
+            String payload = objectMapper.writeValueAsString(event);
+            kafkaTemplate.send(KAFKA_CLICKS_TOPIC, event.ownerUsername(), payload);
+        } catch (Exception e) {
+            System.err.println("Kafka click event publish failed: " + e.getMessage());
+        }
+
         if (burstDetected) {
             evictFromCache(urlMapping.getShortUrl());
             threatAnalysisService.analyzeAndExplain(urlMapping.getId());
@@ -277,7 +296,8 @@ public class UrlMappingService {
 
     private void pauseRedis(Exception e) {
         redisPausedUntil.set(System.currentTimeMillis() + REDIS_BACKOFF_MS);
-        System.err.println("Redis unavailable, bypassing cache for 30s: " + e.getMessage());
+        Throwable root = e.getCause() != null ? e.getCause() : e;
+        System.err.println("Redis unavailable, bypassing cache for 30s: " + root.getMessage());
     }
 
     private LinkLookup readFromCache(String key) {
