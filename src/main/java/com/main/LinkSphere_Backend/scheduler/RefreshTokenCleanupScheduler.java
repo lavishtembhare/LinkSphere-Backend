@@ -24,11 +24,7 @@ public class RefreshTokenCleanupScheduler {
     @Scheduled(initialDelay = 60_000, fixedDelay = 6 * 60 * 60 * 1000)
     public void removeExpiredTokens() {
         LocalDateTime now = LocalDateTime.now();
-        int removed = refreshTokenRepository.deleteExpired(now);
-        int unlisted = blacklistedTokenRepository.deleteExpired(now);
-        if (removed > 0 || unlisted > 0) {
-            System.out.println("Removed " + removed + " expired refresh token(s) and "
-                    + unlisted + " old blacklist entry(ies)");
-        }
+        refreshTokenRepository.deleteExpired(now);
+        blacklistedTokenRepository.deleteExpired(now);
     }
 }

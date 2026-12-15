@@ -24,7 +24,6 @@ public class KeepAliveScheduler {
         }
         try {
             webClient.get().uri(selfPingUrl).retrieve().toBodilessEntity().block();
-            System.out.println("Server pinged: " + selfPingUrl);
         } catch (Exception e) {
             System.err.println("Self-ping failed: " + e.getMessage());
         }

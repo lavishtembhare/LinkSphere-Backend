@@ -2,7 +2,6 @@ package com.main.LinkSphere_Backend.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -31,12 +30,6 @@ public class GroqService {
 
     public GroqService(WebClient.Builder webClientBuilder) {
         this.webClient = webClientBuilder.build();
-    }
-
-    @PostConstruct
-    public void logConfig() {
-        System.out.println("Groq API URL configured as: " + groqApiUrl);
-        System.out.println("Groq model configured as: " + groqModel);
     }
 
     public String generateText(String prompt) {
