@@ -41,10 +41,10 @@ public class UrlMappingController {
 
     @GetMapping("/analytics/{shortUrl}")
     @PreAuthorize("hasRole('USER')")
-    public ResponseEntity<List<ClickEventDTO>> getUrlAnalytics(@PathVariable String shortUrl, @RequestParam("startDate") String startDate, @RequestParam("endDate") String endDate){
+    public ResponseEntity<List<ClickEventDTO>> getUrlAnalytics(@PathVariable String shortUrl, @RequestParam("startDate") String startDate, @RequestParam("endDate") String endDate, Principal principal){
         LocalDateTime start=LocalDateTime.parse(startDate, DateTimeFormatter.ISO_LOCAL_DATE_TIME);
         LocalDateTime end=LocalDateTime.parse(endDate, DateTimeFormatter.ISO_LOCAL_DATE_TIME);
-        List<ClickEventDTO> result = urlMappingService.getClickEventsByDate(shortUrl, start, end);
+        List<ClickEventDTO> result = urlMappingService.getClickEventsByDate(shortUrl, userService.findByUsername(principal.getName()), start, end);
         return result == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(result);
     }
 

@@ -15,28 +15,36 @@ import java.util.Collections;
 @NoArgsConstructor
 public class UserDetailsImpl implements UserDetails {
 
-    private static final long serialVersionUID=1L;
+    private static final long serialVersionUID = 1L;
     private long id;
     private String username;
     private String email;
     private String password;
+    private boolean enabled; // 1. Add this field
     private Collection<? extends GrantedAuthority> authorities;
 
     public UserDetailsImpl(long id, String username, String email, String password, Collection<? extends GrantedAuthority> authorities) {
+        this(id, username, email, password, true, authorities);
+    }
+
+    // 2. Updated constructor including enabled
+    public UserDetailsImpl(long id, String username, String email, String password, boolean enabled, Collection<? extends GrantedAuthority> authorities) {
         this.id = id;
         this.username = username;
         this.email = email;
         this.password = password;
+        this.enabled = enabled;
         this.authorities = authorities;
     }
 
-    public static UserDetailsImpl build(User user){
-        GrantedAuthority authority=new SimpleGrantedAuthority(user.getRole());
+    public static UserDetailsImpl build(User user) {
+        GrantedAuthority authority = new SimpleGrantedAuthority(user.getRole());
         return new UserDetailsImpl(
                 user.getId(),
                 user.getUsername(),
                 user.getEmail(),
                 user.getPassword(),
+                user.isEnabled(), // 3. Populate from User entity
                 Collections.singletonList(authority)
         );
     }
@@ -54,5 +62,11 @@ public class UserDetailsImpl implements UserDetails {
     @Override
     public String getUsername() {
         return username;
+    }
+
+    // 4. Override UserDetails.isEnabled()
+    @Override
+    public boolean isEnabled() {
+        return this.enabled;
     }
 }

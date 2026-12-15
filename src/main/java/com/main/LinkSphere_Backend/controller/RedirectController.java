@@ -12,17 +12,21 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 
 @RestController
 public class RedirectController {
 
     private final UrlMappingService urlMappingService;
     private final String frontendUrl;
+    private final int trustedProxyHops;
 
     public RedirectController(
             UrlMappingService urlMappingService,
-            @Value("${frontend.url:http://localhost:5173}") String frontendUrl) {
+            @Value("${frontend.url:http://localhost:5173}") String frontendUrl,
+            @Value("${app.client-ip.trusted-proxy-hops:1}") int trustedProxyHops) {
         this.urlMappingService = urlMappingService;
+        this.trustedProxyHops = trustedProxyHops;
         this.frontendUrl = frontendUrl.endsWith("/")
                 ? frontendUrl.substring(0, frontendUrl.length() - 1)
                 : frontendUrl;
@@ -64,10 +68,12 @@ public class RedirectController {
                 .build();
     }
 
+    // Proxies append to X-Forwarded-For on the right. Anything further left is whatever the client sent.
     private String extractClientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
+        String forwarded = String.join(",", Collections.list(request.getHeaders("X-Forwarded-For")));
+        if (trustedProxyHops > 0 && !forwarded.isBlank()) {
+            String[] parts = forwarded.split(",");
+            return parts[Math.max(0, parts.length - trustedProxyHops)].trim();
         }
         return request.getRemoteAddr();
     }

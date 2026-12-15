@@ -12,6 +12,7 @@ import reactor.util.retry.Retry;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeoutException;
 
 @Service
 public class GroqService {
@@ -54,7 +55,9 @@ public class GroqService {
                     .retrieve()
                     .bodyToMono(String.class)
                     .timeout(Duration.ofSeconds(5))
-                    .retryWhen(Retry.backoff(1, Duration.ofMillis(500)).filter(this::isRetryable))
+                    .retryWhen(Retry.backoff(1, Duration.ofMillis(500))
+                            .filter(this::isRetryable)
+                            .onRetryExhaustedThrow((spec, signal) -> signal.failure()))
                     .block();
 
             return extractGroqText(rawResponse);
@@ -69,6 +72,7 @@ public class GroqService {
     }
 
     private boolean isRetryable(Throwable throwable) {
+        if (throwable instanceof TimeoutException) return true; // its message doesn't contain "timeout"
         String message = throwable.getMessage();
         return message != null && (
                 message.contains("429") || message.contains("503") ||

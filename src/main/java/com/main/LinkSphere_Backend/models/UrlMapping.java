@@ -11,13 +11,16 @@ public class UrlMapping {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+    @Column(columnDefinition = "TEXT")
     private String originalUrl;
+    @Column(unique = true)
     private String shortUrl;
     private int clickCount=0;
     private LocalDateTime createdDate;
     private String previewTitle;
     private String previewDescription;
     private boolean active = true;
+    @Column(columnDefinition = "TEXT")
     private String disabledReason;
 
     @ManyToOne

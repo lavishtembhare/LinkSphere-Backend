@@ -31,8 +31,9 @@ public class UrlSafetyService {
 
         try {
             JsonNode node = objectMapper.readTree(extractJson(response));
-            boolean suspicious = node.path("suspicious").asBoolean(false);
-            if (suspicious) {
+            JsonNode verdict = node.path("suspicious");
+            if (!verdict.isBoolean()) throw new IllegalArgumentException("No verdict in response");
+            if (verdict.asBoolean()) {
                 String reason = node.path("reason").asText("it matched patterns associated with phishing or scams");
                 throw new UnsafeUrlException("This URL was flagged as potentially unsafe: " + reason);
             }
@@ -50,4 +51,4 @@ public class UrlSafetyService {
         if (start == -1 || end == -1) throw new IllegalArgumentException("No JSON in response");
         return text.substring(start, end + 1);
     }
-}   
+}

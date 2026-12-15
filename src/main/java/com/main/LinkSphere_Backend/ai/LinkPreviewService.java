@@ -2,11 +2,14 @@ package com.main.LinkSphere_Backend.ai;
 
 import com.main.LinkSphere_Backend.models.UrlMapping;
 import com.main.LinkSphere_Backend.repo.UrlMappingRepository;
+import org.jsoup.Connection;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.URI;
 
@@ -29,9 +32,7 @@ public class LinkPreviewService {
         if (mapping == null) return;
 
         LinkPreview preview = fetchPreview(mapping.getOriginalUrl());
-        mapping.setPreviewTitle(preview.title());
-        mapping.setPreviewDescription(preview.description());
-        urlMappingRepository.save(mapping);
+        urlMappingRepository.updatePreview(urlMappingId, preview.title(), preview.description());
     }
 
     @Async
@@ -60,12 +61,7 @@ public class LinkPreviewService {
             return new LinkPreview(null, null);
         }
         try {
-            Document doc = Jsoup.connect(url)
-                    .timeout(5000)
-                    .maxBodySize(2 * 1024 * 1024)
-                    .followRedirects(true)
-                    .userAgent("Mozilla/5.0 (compatible; LinkSphereBot/1.0)")
-                    .get();
+            Document doc = fetchCheckingRedirects(url);
 
             String title = doc.title();
             String description = doc.select("meta[name=description]").attr("content");
@@ -82,6 +78,24 @@ public class LinkPreviewService {
             System.err.println("Preview fetch failed for " + url + ": " + e.getMessage());
             return new LinkPreview(null, null);
         }
+    }
+
+    // every redirect hop must pass the address check, not just the first URL
+    private Document fetchCheckingRedirects(String url) throws IOException {
+        String current = url;
+        for (int hop = 0; hop < 5; hop++) {
+            if (!isSafeToFetch(current)) throw new IOException("Blocked address: " + current);
+            Connection.Response response = Jsoup.connect(current)
+                    .timeout(5000)
+                    .maxBodySize(2 * 1024 * 1024)
+                    .followRedirects(false)
+                    .userAgent("Mozilla/5.0 (compatible; LinkSphereBot/1.0)")
+                    .execute();
+            String location = response.header("Location");
+            if (response.statusCode() < 300 || location == null) return response.parse();
+            current = URI.create(current).resolve(location).toString();
+        }
+        throw new IOException("Too many redirects");
     }
 
     private String summarizeWithGroq(String pageText, String title) {
@@ -104,9 +118,14 @@ public class LinkPreviewService {
             if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
                 return false;
             }
-            InetAddress address = InetAddress.getByName(uri.getHost());
-            return !(address.isLoopbackAddress() || address.isLinkLocalAddress()
-                    || address.isSiteLocalAddress() || address.isAnyLocalAddress());
+            for (InetAddress address : InetAddress.getAllByName(uri.getHost())) {
+                boolean uniqueLocalV6 = address instanceof Inet6Address && (address.getAddress()[0] & 0xfe) == 0xfc;
+                if (address.isLoopbackAddress() || address.isLinkLocalAddress() || address.isSiteLocalAddress()
+                        || address.isAnyLocalAddress() || address.isMulticastAddress() || uniqueLocalV6) {
+                    return false;
+                }
+            }
+            return true;
         } catch (Exception e) {
             return false;
         }

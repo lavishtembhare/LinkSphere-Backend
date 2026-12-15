@@ -10,6 +10,7 @@ import com.main.LinkSphere_Backend.ai.UrlSafetyService;
 import com.main.LinkSphere_Backend.dto.ClickEventDTO;
 import com.main.LinkSphere_Backend.dto.UrlMappingDTO;
 import com.main.LinkSphere_Backend.events.ClickRecordedEvent;
+import com.main.LinkSphere_Backend.exception.UnsafeUrlException;
 import com.main.LinkSphere_Backend.models.ClickEvent;
 import com.main.LinkSphere_Backend.models.UrlMapping;
 import com.main.LinkSphere_Backend.models.User;
@@ -69,6 +70,10 @@ public class UrlMappingService {
     private final AtomicLong redisPausedUntil = new AtomicLong(0);
 
     public UrlMappingDTO createShortUrl(String originalUrl, User user) {
+        if (originalUrl == null || !originalUrl.matches("(?i)https?://\\S+")) {
+            throw new UnsafeUrlException("Please provide a valid http:// or https:// URL.");
+        }
+
         CompletableFuture<String> slugFuture = CompletableFuture.supplyAsync(
                 () -> groqService.generateText(buildSlugPrompt(originalUrl)));
 
@@ -177,21 +182,22 @@ public class UrlMappingService {
         ClickEvent clickEvent = new ClickEvent();
         clickEvent.setUrlMapping(urlMapping);
         clickEvent.setClickDate(LocalDateTime.now());
-        clickEvent.setIpAddress(ipAddress);
-        clickEvent.setUserAgent(userAgent);
+        clickEvent.setIpAddress(truncate(ipAddress));
+        clickEvent.setUserAgent(truncate(userAgent)); // both columns are varchar(255)
         clickEvent.setSuspicious(suspicious);
         clickEventRepository.save(clickEvent);
 
         if (!suspicious) {
-            urlMapping.setClickCount(urlMapping.getClickCount() + 1);
+            urlMappingRepository.incrementClickCount(urlMappingId);
         }
 
-        boolean burstDetected = botDetectionService.isUnderBurstAttack(urlMapping);
-        if (burstDetected) {
-            urlMapping.setActive(false);
-        }
+        // only the thread that actually flips active -> false triggers the analysis
+        boolean burstDetected = botDetectionService.isUnderBurstAttack(urlMapping)
+                && urlMappingRepository.disableIfActive(urlMappingId) == 1;
 
-        urlMappingRepository.save(urlMapping);
+        int totalClicks = urlMappingRepository.findById(urlMappingId)
+                .map(UrlMapping::getClickCount)
+                .orElse(0);
 
         // Best-effort live push to Kafka
         try {
@@ -200,7 +206,7 @@ public class UrlMappingService {
                     urlMapping.getShortUrl(),
                     clickEvent.getClickDate(),
                     suspicious,
-                    urlMapping.getClickCount());
+                    totalClicks);
 
             String payload = objectMapper.writeValueAsString(event);
             kafkaTemplate.send(KAFKA_CLICKS_TOPIC, event.ownerUsername(), payload);
@@ -214,6 +220,10 @@ public class UrlMappingService {
         }
     }
 
+    private static String truncate(String value) {
+        return value == null || value.length() <= 255 ? value : value.substring(0, 255);
+    }
+
     public void disableDueToAbuse(UrlMapping urlMapping) {
         urlMapping.setActive(false);
         urlMappingRepository.save(urlMapping);
@@ -224,8 +234,8 @@ public class UrlMappingService {
         return urlMappingRepository.findByUser(user).stream().map(this::convertToDto).toList();
     }
 
-    public List<ClickEventDTO> getClickEventsByDate(String shortUrl, LocalDateTime start, LocalDateTime end) {
-        UrlMapping urlMapping = urlMappingRepository.findByShortUrl(shortUrl);
+    public List<ClickEventDTO> getClickEventsByDate(String shortUrl, User user, LocalDateTime start, LocalDateTime end) {
+        UrlMapping urlMapping = urlMappingRepository.findByShortUrlAndUser(shortUrl, user).orElse(null);
         if (urlMapping != null) {
             return clickEventRepository.findByUrlMappingAndClickDateBetween(urlMapping, start, end)
                     .stream()

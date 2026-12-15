@@ -70,7 +70,8 @@ public class LiveClickStreamService {
 
     @KafkaListener(
             topics = "${app.kafka.topic.clicks:link-clicks}",
-            groupId = "${spring.kafka.consumer.group-id:linksphere-live-clicks}"
+            // a unique group per instance, so every instance receives every click event
+            groupId = "#{'${spring.kafka.consumer.group-id:linksphere-live-clicks}-' + T(java.util.UUID).randomUUID().toString()}"
     )
     public void onClickRecorded(String payload) {
         ClickRecordedEvent event;

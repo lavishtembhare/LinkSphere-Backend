@@ -10,7 +10,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -22,8 +21,12 @@ public class RefreshTokenService {
 
     private final RefreshTokenRepository refreshTokenRepository;
 
-    public RefreshTokenService(RefreshTokenRepository refreshTokenRepository) {
+    private final TokenBlacklistService tokenBlacklistService;
+
+    public RefreshTokenService(RefreshTokenRepository refreshTokenRepository,
+                               TokenBlacklistService tokenBlacklistService) {
         this.refreshTokenRepository = refreshTokenRepository;
+        this.tokenBlacklistService = tokenBlacklistService;
     }
 
     public RefreshToken createRefreshToken(User user) {
@@ -35,6 +38,9 @@ public class RefreshTokenService {
     }
 
     public Optional<RefreshToken> findByToken(String token) {
+        if (tokenBlacklistService.isBlacklisted(token)) {
+            throw new TokenRefreshException("This session was logged out. Please sign in again.");
+        }
         return refreshTokenRepository.findByToken(token);
     }
 
@@ -52,8 +58,7 @@ public class RefreshTokenService {
     }
 
     public boolean isCurrentAccessToken(String username, String accessToken) {
-        List<RefreshToken> sessions = refreshTokenRepository.findByUserUsername(username);
-        return sessions.stream().anyMatch(rt -> accessToken.equals(rt.getCurrentAccessToken()));
+        return refreshTokenRepository.existsByUserUsernameAndCurrentAccessToken(username, accessToken);
     }
 
     @Transactional
@@ -61,7 +66,12 @@ public class RefreshTokenService {
         refreshTokenRepository.deleteByUser(user);
     }
 
-    public void delete(RefreshToken token) {
-        refreshTokenRepository.delete(token);
+    // Only real tokens are blacklisted, so this public endpoint can't be used to flood the table
+    @Transactional
+    public void logout(String token) {
+        refreshTokenRepository.findByToken(token).ifPresent(refreshToken -> {
+            tokenBlacklistService.blacklist(token, refreshToken.getUser().getUsername());
+            refreshTokenRepository.delete(refreshToken);
+        });
     }
 }

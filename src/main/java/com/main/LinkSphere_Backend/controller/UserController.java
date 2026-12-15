@@ -5,6 +5,7 @@ import com.main.LinkSphere_Backend.dto.EmailChangeRequest;
 import com.main.LinkSphere_Backend.dto.UpdateUsernameRequest;
 import com.main.LinkSphere_Backend.security.jwt.JwtAuthenticationResponse;
 import com.main.LinkSphere_Backend.sevice.UserService;
+import jakarta.validation.Valid;
 import lombok.AllArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -21,20 +22,20 @@ public class UserController {
 
     @PatchMapping("/username")
     @PreAuthorize("hasRole('USER')")
-    public ResponseEntity<JwtAuthenticationResponse> updateUsername(@RequestBody UpdateUsernameRequest request, Principal principal) {
+    public ResponseEntity<JwtAuthenticationResponse> updateUsername(@Valid @RequestBody UpdateUsernameRequest request, Principal principal) {
         return ResponseEntity.ok(userService.updateUsername(principal.getName(), request.getNewUsername()));
     }
 
     @PatchMapping("/email")
     @PreAuthorize("hasRole('USER')")
-    public ResponseEntity<?> updateEmail(@RequestBody EmailChangeRequest request, Principal principal) {
+    public ResponseEntity<?> updateEmail(@Valid @RequestBody EmailChangeRequest request, Principal principal) {
         userService.updateEmail(principal.getName(), request.getNewEmail(), request.getPassword());
         return ResponseEntity.ok(Map.of("message", "Email address updated successfully."));
     }
 
     @PostMapping("/delete-account")
     @PreAuthorize("hasRole('USER')")
-    public ResponseEntity<?> deleteAccount(@RequestBody DeleteAccountRequest request, Principal principal) {
+    public ResponseEntity<?> deleteAccount(@Valid @RequestBody DeleteAccountRequest request, Principal principal) {
         userService.deleteAccount(principal.getName(), request.getPassword());
         return ResponseEntity.ok(Map.of("message", "Your account and all associated data have been permanently deleted."));
     }

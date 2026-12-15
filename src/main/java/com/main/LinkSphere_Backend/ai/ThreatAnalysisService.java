@@ -60,8 +60,8 @@ public class ThreatAnalysisService {
                 + "{\"verdict\": \"likely attack\" or \"likely legitimate\", \"explanation\": \"one short sentence\"}";
 
         String response = groqService.generateText(prompt);
-        mapping.setDisabledReason(extractExplanation(response, recentClicks.size(), distinctIps.size()));
-        urlMappingRepository.save(mapping);
+        urlMappingRepository.updateDisabledReason(urlMappingId,
+                extractExplanation(response, recentClicks.size(), distinctIps.size()));
 
         try {
             redisTemplate.delete(CACHE_PREFIX + mapping.getShortUrl());
