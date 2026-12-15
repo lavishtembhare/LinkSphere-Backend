@@ -14,10 +14,13 @@ public class UserDetailsServiceImpl implements UserDetailsService {
 
     @Autowired
     UserRepository userRepository;
+
     @Override
     @Transactional
-    public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException {
-        User user=userRepository.findByUsername(username).orElseThrow(()->new UsernameNotFoundException("User not Found"));
+    public UserDetails loadUserByUsername(String usernameOrEmail) throws UsernameNotFoundException {
+        String trimmed = usernameOrEmail.trim();
+        User user = userRepository.findByUsernameOrEmail(trimmed, trimmed.toLowerCase())
+                .orElseThrow(() -> new UsernameNotFoundException("User not Found"));
         return UserDetailsImpl.build(user);
     }
 }

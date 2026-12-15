@@ -3,6 +3,7 @@ package com.main.LinkSphere_Backend.controller;
 import com.main.LinkSphere_Backend.dto.DeleteAccountRequest;
 import com.main.LinkSphere_Backend.dto.EmailChangeRequest;
 import com.main.LinkSphere_Backend.dto.UpdateUsernameRequest;
+import com.main.LinkSphere_Backend.dto.VerifyOtpRequest;
 import com.main.LinkSphere_Backend.security.jwt.JwtAuthenticationResponse;
 import com.main.LinkSphere_Backend.sevice.UserService;
 import jakarta.validation.Valid;
@@ -33,10 +34,17 @@ public class UserController {
         return ResponseEntity.ok(Map.of("message", "Email address updated successfully."));
     }
 
-    @PostMapping("/delete-account")
+    @PostMapping("/delete-account/request")
     @PreAuthorize("hasRole('USER')")
-    public ResponseEntity<?> deleteAccount(@Valid @RequestBody DeleteAccountRequest request, Principal principal) {
-        userService.deleteAccount(principal.getName(), request.getPassword());
+    public ResponseEntity<?> requestAccountDeletion(@Valid @RequestBody DeleteAccountRequest request, Principal principal) {
+        userService.requestAccountDeletion(principal.getName(), request.getPassword());
+        return ResponseEntity.ok(Map.of("message", "Verification code sent to your registered email. Enter it to permanently delete your account."));
+    }
+
+    @PostMapping("/delete-account/confirm")
+    @PreAuthorize("hasRole('USER')")
+    public ResponseEntity<?> confirmAccountDeletion(@Valid @RequestBody VerifyOtpRequest request, Principal principal) {
+        userService.confirmAccountDeletion(principal.getName(), request.getOtp());
         return ResponseEntity.ok(Map.of("message", "Your account and all associated data have been permanently deleted."));
     }
 }

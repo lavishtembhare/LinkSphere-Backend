@@ -94,8 +94,8 @@ public class UserService {
     }
 
     @Transactional(noRollbackFor = OtpException.class)
-    public void verifyRegistrationOtp(String username, String otp) {
-        User user = findByUsername(username.trim());
+    public void verifyRegistrationOtp(String usernameOrEmail, String otp) {
+        User user = findByUsernameOrEmail(usernameOrEmail);
         if (user.isEnabled()) {
             throw new OtpException("This account is already verified — please log in.");
         }
@@ -104,8 +104,8 @@ public class UserService {
         userRepository.save(user);
     }
 
-    public void resendRegistrationOtp(String username) {
-        User user = findByUsername(username.trim());
+    public void resendRegistrationOtp(String usernameOrEmail) {
+        User user = findByUsernameOrEmail(usernameOrEmail);
         if (user.isEnabled()) {
             throw new OtpException("This account is already verified — please log in.");
         }
@@ -119,7 +119,8 @@ public class UserService {
         UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
         String jwt = jwtUtils.generateToken(userDetails);
 
-        User user = userRepository.findByUsername(loginRequest.getUsername().trim())
+        // Always look up by canonical username from UserDetails (works whether user logged in via username or email)
+        User user = userRepository.findByUsername(userDetails.getUsername())
                 .orElseThrow(() -> new UsernameNotFoundException("User not found"));
         RefreshToken refreshToken = refreshTokenService.createRefreshToken(user);
         refreshTokenService.updateAccessToken(refreshToken, jwt);
@@ -131,6 +132,12 @@ public class UserService {
         return userRepository.findByUsername(name).orElseThrow(
                 () -> new UsernameNotFoundException("User not Found")
         );
+    }
+
+    private User findByUsernameOrEmail(String identifier) {
+        String trimmed = identifier.trim();
+        return userRepository.findByUsernameOrEmail(trimmed, trimmed.toLowerCase())
+                .orElseThrow(() -> new UsernameNotFoundException("User not Found"));
     }
 
     // ---------- Profile management ----------
@@ -270,13 +277,18 @@ public class UserService {
         for (UrlMapping mapping : urlMappings) {
             clickEventRepository.deleteByUrlMapping(mapping);
         }
+        clickEventRepository.flush();
+
         urlMappingRepository.deleteAll(urlMappings);
+        urlMappingRepository.flush();
 
         refreshTokenService.deleteAllForUser(user);
         otpVerificationRepository.deleteByUser(user);
+        otpVerificationRepository.flush();
 
         userRepository.delete(user);
-        // otherwise deleted links keep redirecting until the cache TTL expires
+        userRepository.flush();
+
         urlMappings.forEach(m -> urlMappingService.evictFromCache(m.getShortUrl()));
     }
 }

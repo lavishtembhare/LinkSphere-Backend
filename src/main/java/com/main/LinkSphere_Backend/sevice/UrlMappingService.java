@@ -281,12 +281,15 @@ public class UrlMappingService {
         return result;
     }
 
+    // Inside UrlMappingService.java
     @Transactional
     public boolean deleteUrl(String shortUrl, User user) {
         UrlMapping urlMapping = urlMappingRepository.findByShortUrlAndUser(shortUrl, user).orElse(null);
         if (urlMapping == null) return false;
         clickEventRepository.deleteByUrlMapping(urlMapping);
+        clickEventRepository.flush();
         urlMappingRepository.delete(urlMapping);
+        urlMappingRepository.flush();
         evictFromCache(shortUrl);
         return true;
     }
