@@ -21,5 +21,4 @@ com\main\LinkSphere_Backend\dto\ClickEventDTO.class
 com\main\LinkSphere_Backend\models\ClickEvent.class
 com\main\LinkSphere_Backend\sevice\UserService.class
 com\main\LinkSphere_Backend\security\WebSecurityConfig.class
-com\main\LinkSphere_Backend\security\WebConfig$1.class
 com\main\LinkSphere_Backend\sevice\UrlMappingService.class

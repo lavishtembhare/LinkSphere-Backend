@@ -1,1 +1,7 @@
 D:\Project\LinkSphere\LinkSphere-Backend\src\test\java\com\main\LinkSphere_Backend\LinkSphereBackendApplicationTests.java
+D:\Project\LinkSphere\LinkSphere-Backend\src\test\java\com\main\LinkSphere_Backend\selenium\AuthFlowTest.java
+D:\Project\LinkSphere\LinkSphere-Backend\src\test\java\com\main\LinkSphere_Backend\selenium\HealthAndSecurityTest.java
+D:\Project\LinkSphere\LinkSphere-Backend\src\test\java\com\main\LinkSphere_Backend\selenium\LiveStreamTest.java
+D:\Project\LinkSphere\LinkSphere-Backend\src\test\java\com\main\LinkSphere_Backend\selenium\RedirectAndAbuseTest.java
+D:\Project\LinkSphere\LinkSphere-Backend\src\test\java\com\main\LinkSphere_Backend\selenium\SeleniumBase.java
+D:\Project\LinkSphere\LinkSphere-Backend\src\test\java\com\main\LinkSphere_Backend\selenium\UrlApiTest.java
