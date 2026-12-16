@@ -1,294 +1,224 @@
-# LinkSphere — Backend
+<div align="center">
 
-[![Java](https://img.shields.io/badge/Java-26-ED8B00?logo=openjdk&logoColor=white)](https://openjdk.org/)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.0-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
-[![Database](https://img.shields.io/badge/PostgreSQL-Neon%20Serverless-336791?logo=postgresql&logoColor=white)](https://neon.tech)
-[![AI Engine](https://img.shields.io/badge/AI-Groq%20(gpt--oss--120b)-F05032?logo=groq&logoColor=white)](https://groq.com)
-[![Container](https://img.shields.io/badge/Docker-Multi--stage-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+# 🌐 LinkSphere Backend
 
-> A modern, AI-augmented link management and URL shortening service built with Spring Boot. LinkSphere goes beyond traditional hash-based redirection by screening malicious targets before creation, writing plain-English analytics summaries, facilitating natural-language link searches, and autonomously neutralizing traffic surges with contextual incident reporting.
+**AI-Powered URL Shortener, Real-Time Click Telemetry & DDoS Shield Engine**
 
-LinkSphere is designed as a stateless, framework-agnostic REST API tailored for resource-efficient cloud hosting on scale-to-zero serverless infrastructure.
+[![Java](https://img.shields.io/badge/Java-17-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white)](https://adoptium.net/)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.0-6DB33F?style=for-the-badge&logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Database-316192?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![Redis](https://img.shields.io/badge/Redis-Upstash%20TLS-DC382D?style=for-the-badge&logo=redis&logoColor=white)](https://upstash.com/)
+[![Apache Kafka](https://img.shields.io/badge/Apache%20Kafka-Event%20Stream-231F20?style=for-the-badge&logo=apachekafka&logoColor=white)](https://kafka.apache.org/)
+[![Groq AI](https://img.shields.io/badge/Groq%20AI-LLM%20Engine-F55036?style=for-the-badge)](https://groq.com/)
+[![Docker](https://img.shields.io/badge/Docker-Hub%20Ready-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://hub.docker.com/r/lavishtembhare/linksphere-backend)
+[![Selenium](https://img.shields.io/badge/Selenium-E2E%20Tests-43B02A?style=for-the-badge&logo=selenium&logoColor=white)](https://www.selenium.dev/)
+
+[Architecture](#-architecture) • [Key Features](#-key-features) • [API Reference](#-api-reference) • [Quick Start](#-quick-start) • [Environment Variables](#-environment-variables) • [Testing](#-testing)
+
+</div>
 
 ---
 
-## Architecture Flow
+## ✨ Overview
+
+**LinkSphere Backend** is a production-grade Spring Boot service powering AI-assisted URL shortening, sub-50ms Redis-cached redirection, real-time Kafka-to-SSE click telemetry, and automated abuse mitigation.
+
+It pairs a zero-trust authentication pipeline (short-lived JWTs, SHA-256 refresh token blacklisting, and email OTP verification) with Groq LLM intelligence for phishing screening, smart vanity slugs, semantic link search, and plain-English traffic summaries.
+
+---
+
+## 🏗 Architecture
+
 ```mermaid
-graph TB
-    subgraph Ingress ["1. Ingress Layer"]
-        Client["Web / API Client"]
-        Visitor["Redirect Traffic"]
-        Ping["Self-Ping Scheduler"]
+flowchart LR
+    Client["React Frontend / Visitor"] -->|HTTP / SSE / 302| API["Spring Boot 4.1 API"]
+
+    subgraph Caching & Rate Limiting
+        API <-->|Cache-Aside & Lua Counters| Redis[("Upstash Redis (TLS)")]
     end
 
-    subgraph Security ["2. Security Gateway"]
-        AuthFilter["Spring Security Filter"]
-        JWT["JWT Authenticator"]
-        Session["Session Pointer Check<br/>(O(1) Invalidation)"]
+    subgraph Persistence
+        API <-->|Spring Data JPA| PG[("PostgreSQL")]
     end
 
-    subgraph Controllers ["3. Controller Layer"]
-        AuthCtrl["Auth Controller"]
-        UrlCtrl["URL Controller"]
-        RedirCtrl["Redirect Controller"]
-        HealthCtrl["Health Probe"]
+    subgraph AI & Metadata Pipeline
+        API <-->|Safety, Slugs, Search, Summaries| Groq["Groq AI API"]
+        API -->|SSRF-Safe Async Scrape| Jsoup["Jsoup Preview Worker"]
     end
 
-    subgraph Core ["4. Core Engine & Abuse Defense"]
-        UrlEngine["URL Orchestrator<br/>• Phishing Screen (Fail-Closed)<br/>• Slug Generator (Fail-Open)"]
-        AbuseEngine["Abuse Engine<br/>• Bot Pattern Check<br/>• DDoS Auto-Quarantine"]
-        AnalyticsEngine["Analytics & Search<br/>• Click Aggregations<br/>• Semantic Search"]
+    subgraph Real-Time Telemetry
+        API -->|Publish ClickRecordedEvent| Kafka[["Apache Kafka (SASL_SSL)"]]
+        Kafka -->|Fan-out Consumer| SSE["LiveClickStreamService (SSE)"]
+        SSE -->|text/event-stream| Client
     end
 
-    subgraph Async ["5. Bounded Async Pool"]
-        JsoupTask["Jsoup Preview Scraper"]
-        IncidentTask["AI Incident Autopsy Worker"]
-    end
-
-    subgraph Storage ["6. Persistence & External APIs"]
-        Groq["Groq Cloud API<br/>(gpt-oss-120b)"]
-        Neon[("Neon PostgreSQL<br/>(HikariCP Pool)")]
-        TargetSite["Target Webpage"]
-    end
-
-    %% Ingress routes
-    Client --> AuthFilter
-    Visitor --> RedirCtrl
-    Ping --> HealthCtrl
-
-    %% Security flow
-    AuthFilter --> JWT --> Session --> Neon
-    JWT --> UrlCtrl
-    Client --> AuthCtrl
-
-    %% Application core flow
-    UrlCtrl --> UrlEngine
-    UrlCtrl --> AnalyticsEngine
-    RedirCtrl --> AbuseEngine
-
-    %% AI & Async bindings
-    UrlEngine --> Groq
-    UrlEngine --> Neon
-    UrlEngine -.-> JsoupTask
-
-    AbuseEngine --> TargetSite
-    AbuseEngine --> Neon
-    AbuseEngine -.-> IncidentTask
-
-    AnalyticsEngine --> Neon
-    AnalyticsEngine -.-> Groq
-
-    JsoupTask --> TargetSite
-    JsoupTask -.-> Groq
-    IncidentTask -.-> Groq
-```
----
-
-## Key Features
-
-### 🛡️ Intelligent Security & Safety
-- **Pre-Creation Phishing Screening:** Every target destination is evaluated against Groq's LLM engine before link persistence. Malicious links are blocked at the perimeter.
-- **Fail-Closed Security Posture:** If the AI safety check fails or times out, link creation halts with a `503 Service Unavailable` rather than allowing uninspected URLs onto the web.
-- **Bot Detection & Traffic Scrubbing:** Transparently filters out scrapers, automated scrapers, and spam User-Agents. Bot visits still resolve to the target page but do not pollute human engagement metrics.
-- **Autonomous DDoS / Surge Quarantine:** Automatically deactivates links experiencing abnormal velocity spikes to protect upstream targets and system stability, returning `403 Forbidden` on subsequent requests.
-- **Contextual Incident Reports:** When a link is quarantined, a bounded async task evaluates the traffic's IP/agent entropy and drafts a plain-language autopsy visible to anyone querying the blocked link. Only the owner can manually restore it.
-
-### 🧠 Semantic & AI Enhancements
-- **Human-Readable Slugs:** Creates natural, memorable slug identifiers extracted from destination page semantics (with graceful fallback to random 8-character codes).
-- **Asynchronous Preview Hydration:** Uses Jsoup to pull OpenGraph/HTML metadata in the background; if missing, Groq writes a one-line summary without delaying the creation response.
-- **Natural-Language Search:** Query your links conversationally (e.g., `"the machine learning paper from last Thursday"`) rather than relying on exact string matches.
-- **Narrative Analytics:** Converts raw time-series click arrays into concise narrative executive summaries.
-
-### ⚡ Infrastructure & Engineering Highlights
-- **Serverless PostgreSQL Resilience:** HikariCP connection keep-alives are tuned strictly below Neon's 5-minute compute spin-down threshold, eliminating cold connection dropouts.
-- **Single-Row Session Tracking:** Invalidates JWT access tokens immediately upon refresh or credential alteration without retaining unbounded blocklists in memory or Redis.
-- **Bounded Concurrency:** All `@Async` tasks run within an isolated, explicit `ThreadPoolTaskExecutor` to protect memory footprint on minimal containers.
-- **Stateless & Scalable:** Zero server-bound session state; strictly ready for containerized horizontally scaled deployments.
-
----
-
-## Tech Stack
-
-| Layer | Technology | Rationale |
-|---|---|---|
-| **Runtime** | Java 26 | Modern language features, strict memory efficiency, modern garbage collection |
-| **Framework** | Spring Boot 4.1.0 | Enterprise MVC ecosystem with complete dependency injection and actuator tooling |
-| **Security** | Spring Security + Stateless JWT | Short-lived access tokens paired with tracked, long-lived refresh tokens |
-| **Database** | PostgreSQL (Neon Serverless) | ACID compliance, relational cascading, cost-efficient scale-to-zero |
-| **ORM / Pooling** | Spring Data JPA (Hibernate) + HikariCP | Managed transactions; aggressive keep-alive scheduling for serverless pools |
-| **AI Integration** | Groq API (`openai/gpt-oss-120b`) | Ultra-low latency inference via OpenAI-compatible endpoints |
-| **HTTP Client** | Spring WebFlux `WebClient` | Non-blocking outbound I/O for AI provider requests |
-| **DOM Scraping** | Jsoup | Lightweight OpenGraph and metadata extraction |
-| **Build & Deploy** | Maven + Docker | Deterministic multi-stage image packaging on Render |
-
----
-
-## Architectural Decisions & Tradeoffs
-
-### 1. Fail-Closed vs. Fail-Open Architecture
-Not all failures are equal. LinkSphere splits operational boundaries based on security versus convenience:
-
-```text
-┌───────────────────────────────┬───────────────────────────────┐
-│     FAIL-CLOSED (Security)    │     FAIL-OPEN (Convenience)   │
-├───────────────────────────────┼───────────────────────────────┤
-│ • Anti-phishing URL screening │ • Semantic slug generation    │
-│                               │ • Metadata scraping & preview │
-│ Outcome on AI Outage:         │ • Click trend summaries       │
-│ Return 503; block creation    │ • Natural language search     │
-│                               │                               │
-│                               │ Outcome on AI Outage:         │
-│                               │ Fall back to standard defaults│
-└───────────────────────────────┴───────────────────────────────┘
+    API -->|6-Digit OTP Emails| SMTP["SMTP Mail Server"]
 ```
 
-### 2. Immediate Session Revocation Without Redis
-To preserve lightweight, zero-dependency hosting without an external key-value store, refresh-token entries in PostgreSQL maintain a reference to the active access token hash.
-- Issuing a refreshed token, altering a username, or resetting credentials overwrites this reference.
-- Any prior access token presented is invalidated on the next request via an indexed single-row comparison, avoiding ever-expanding blacklist tables.
+---
 
-### 3. Resource-Safe Concurrency
-Spring's default asynchronous execution uses `SimpleAsyncTaskExecutor`, which allocates an unbounded number of OS threads. In resource-constrained environments (like free cloud tiers), traffic bursts can cause out-of-memory crashes. All asynchronous work across LinkSphere runs via a centrally managed, bounded `ThreadPoolTaskExecutor` (`taskExecutor`).
+## 🚀 Key Features
+
+| Category | Capabilities |
+| :--- | :--- |
+| **🤖 Groq AI Engine** | • **Fail-Closed Phishing Scan:** Screens every URL for scams/phishing before creation.<br>• **Parallel Smart Slugs:** Synthesizes 2–4 word readable slugs in parallel with safety checks (8-char `SecureRandom` fallback).<br>• **Natural-Language Search:** Query links conversationally (`GET /api/urls/search`).<br>• **Traffic Summaries:** Plain-English click trend summaries over any date range. |
+| **⚡ Edge-Speed Redirection** | • **Redis Cache-Aside:** `10m` TTL for active links, `30s` for disabled, `60s` for 404s, with automatic 30s PostgreSQL fallback on cache outage.<br>• **Prefetch Protection:** Rejects browser address-bar `prefetch`/`prerender` probes (`503`) and skips `HEAD` requests so clicks only count on real opens. |
+| **🛡 Abuse & DDoS Shield** | • **Bot Filtering:** Heuristic User-Agent detection suppresses crawler clicks from clean analytics.<br>• **Atomic Redis Lua Limits:** Per-IP rate limiting (5 clicks/60s) and DDoS burst circuit breaker (20 clicks/30s).<br>• **AI Threat Verdicts:** Auto-disables flooded links, evicts Redis, redirects visitors to the frontend 403 Security Shield, and runs async Groq IP/UA diversity analysis. |
+| **📡 Real-Time Telemetry** | • **Kafka → SSE Pipeline:** Async click workers publish to `link-clicks` and stream live events to `/api/urls/live` with 25s heartbeats and a 3-connection-per-user cap. |
+| **🔐 Zero-Trust Security** | • **Username or Email Login:** Unified authentication via `UserDetailsServiceImpl`.<br>• **Session Revocation:** 15-minute JWTs verified against active sessions + 30-day refresh tokens with SHA-256 logout blacklisting.<br>• **Email OTP Flows:** Attempt-limited 6-digit OTPs (60s cooldown, 5 max attempts) for registration, password reset, and 2-step account deletion. |
+| **🔎 SSRF-Safe Previews** | • Async Jsoup OpenGraph scraping validates every redirect hop (up to 5 hops) against loopback, link-local, site-local, multicast, and unique-local IPv6 addresses. |
 
 ---
 
-## API Reference
+## 📚 API Reference
 
-All protected endpoints require an `Authorization` header formatted as:  
-`Authorization: Bearer <access_token>`
+Interactive Swagger documentation is available at `/swagger-ui.html` and `/v3/api-docs`.
 
-### 🔑 Authentication (`/api/auth/public`)
+<details>
+<summary><b>🔓 Public & Authentication Endpoints (<code>/api/auth/public</code>)</b></summary>
 
-| Method | Endpoint | Description | Auth Required |
-|---|---|---|:---:|
-| `POST` | `/api/auth/public/register` | Register a new user account | No |
-| `POST` | `/api/auth/public/login` | Authenticate and receive token pair | No |
-| `POST` | `/api/auth/public/refresh` | Exchange a valid refresh token for a new access token | Refresh Token |
-| `POST` | `/api/auth/public/logout` | Revoke the active refresh session | Yes |
-| `POST` | `/api/auth/public/forgot-password` | Reset password using verified username and email | No |
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/health` | Plain-text health check (`Server Running Properly`) |
+| `GET` | `/{shortUrl}` | 302 redirect to destination (or 403 Security Shield if disabled) |
+| `POST` | `/api/auth/public/register` | Register a new user and send 6-digit verification OTP |
+| `POST` | `/api/auth/public/verify-otp` | Verify registration OTP and activate account |
+| `POST` | `/api/auth/public/resend-otp` | Resend registration OTP (60s cooldown) |
+| `POST` | `/api/auth/public/login` | Login with **username or email**; returns JWT + refresh token |
+| `POST` | `/api/auth/public/refresh` | Rotate access token using `Authorization: Bearer <refreshToken>` |
+| `POST` | `/api/auth/public/logout` | Revoke session and SHA-256 blacklist the refresh token |
+| `POST` | `/api/auth/public/forgot-password` | Initiate password reset OTP (generic response to prevent enumeration) |
+| `POST` | `/api/auth/public/forgot-password/verify-otp` | Verify reset OTP and receive a 15-minute `resetToken` |
+| `POST` | `/api/auth/public/reset-password` | Set a new password and revoke all active sessions |
 
-### 🔗 Link Operations (`/api/urls`)
+</details>
 
-| Method | Endpoint | Description | Auth Required |
-|---|---|---|:---:|
-| `POST` | `/api/urls/shorten` | Screen and create a short URL | Yes |
-| `GET` | `/api/urls/myurls` | Retrieve all URLs owned by current user | Yes |
-| `GET` | `/api/urls/search?query={q}` | Semantic natural-language link discovery | Yes |
-| `PATCH` | `/api/urls/{shortUrl}/status` | Manually toggle link availability | Yes |
-| `DELETE` | `/api/urls/{shortUrl}` | Delete link and cascade click metrics | Yes |
+<details>
+<summary><b>🔗 Protected URL & Telemetry Endpoints (<code>/api/urls</code> — Bearer JWT Required)</b></summary>
 
-### 📊 Analytics & Reporting
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `POST` | `/api/urls/shorten` | Screen URL with AI, generate smart slug, and queue async preview |
+| `GET` | `/api/urls/myurls` | List all shortened links owned by the authenticated user |
+| `GET` | `/api/urls/analytics/{shortUrl}` | Daily click counts for a link (`startDate`, `endDate` ISO-8601) |
+| `GET` | `/api/urls/totalClicks` | Aggregated daily clicks across all user links (`YYYY-MM-DD`) |
+| `GET` | `/api/urls/totalClicks/summary` | Groq AI natural-language summary of click trends |
+| `GET` | `/api/urls/search?query=...` | AI semantic search across the user's links |
+| `PATCH` | `/api/urls/{shortUrl}/status` | Enable or disable link routing (`{"active": true/false}`) & evict cache |
+| `DELETE` | `/api/urls/{shortUrl}` | Permanently delete link, click events, and Redis cache entry |
+| `GET` | `/api/urls/live` | Server-Sent Events (`text/event-stream`) live click stream |
 
-| Method | Endpoint | Description | Auth Required |
-|---|---|---|:---:|
-| `GET` | `/api/urls/analytics/{shortUrl}?startDate=&endDate=` | Day-by-day click records for a specific link | Yes |
-| `GET` | `/api/urls/totalClicks?startDate=&endDate=` | Aggregated metrics across all owned links | Yes |
-| `GET` | `/api/urls/totalClicks/summary?startDate=&endDate=` | AI-generated plain-language trend overview | Yes |
+</details>
 
-### 🌐 Redirection & Health
+<details>
+<summary><b>👤 Protected Account Endpoints (<code>/api/users</code> — Bearer JWT Required)</b></summary>
 
-| Method | Endpoint | Description | Auth Required |
-|---|---|---|:---:|
-| `GET` | `/{shortUrl}` | Resolve short slug, log click, and issue `302 Redirect` | No |
-| `GET` | `/health` | Application liveness probe for load balancers | No |
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `PATCH` | `/api/users/username` | Update username and rotate JWT + refresh tokens |
+| `PATCH` | `/api/users/email` | Update email address (requires current password) |
+| `POST` | `/api/users/delete-account/request` | Verify password and email a 6-digit account deletion OTP |
+| `POST` | `/api/users/delete-account/confirm` | Verify OTP and purge user, links, clicks, tokens, and cache |
 
----
-
-## Environment Configuration
-
-Configure the following variables in your environment or `.env` file:
-
-| Variable | Required | Default / Example | Purpose |
-|---|:---:|---|---|
-| `DATABASE_URL` | **Yes** | `jdbc:postgresql://<host>/<dbname>?sslmode=require` | JDBC target connection string |
-| `DATABASE_USERNAME` | **Yes** | `linksphere_user` | Database user account |
-| `DATABASE_PASSWORD` | **Yes** | `••••••••••••` | Database user password |
-| `DATABASE_DRIVER` | **Yes** | `org.postgresql.Driver` | JDBC driver class name |
-| `JWT_SECRET` | **Yes** | `dGhpcy1pcy1hLXZlcnktc2VjdXJlLTI1Ni1iaXQta2V5...` | Base64-encoded HMAC-SHA256 signature key |
-| `FRONTEND_URL` | **Yes** | `https://linksphere.yourdomain.com` | Allowed CORS origin header |
-| `GROQ_API_KEY` | **Yes** | `gsk_••••••••••••••••••••` | Groq platform authorization key |
-| `SELF_PING_URL` | No | `https://linksphere-api.onrender.com/health` | Optional endpoint polled to prevent compute suspension |
+</details>
 
 ---
 
-## Local Development
+## 🛠 Quick Start
 
 ### Prerequisites
-- **JDK 26** installed (or adjust `<java.version>` in `pom.xml`)
-- **Maven 3.9+**
-- Running instance of **PostgreSQL** (or a free [Neon](https://neon.tech) cloud database)
-- An active [Groq API Key](https://console.groq.com)
+* **Java 17+** & **Maven 3.9+** (or **Docker**)
+* PostgreSQL database
+* Redis instance (e.g., Upstash Redis with TLS)
+* Apache Kafka broker (`SASL_SSL` / `SCRAM-SHA-256`)
+* Groq API key & SMTP credentials
 
-### 1. Clone & Configure
+### 1. Run Locally with Maven
 ```bash
-git clone [https://github.com/your-username/linksphere-backend.git](https://github.com/your-username/linksphere-backend.git)
+git clone https://github.com/lavishtembhare/linksphere-backend.git
 cd linksphere-backend
+
+# Export required environment variables (see table below), then run:
+./mvnw spring-boot:run
 ```
+The server starts on `http://localhost:8080`. Verify with `GET http://localhost:8080/health`.
 
-Export required local environment variables:
+### 2. Run with Docker
 ```bash
-export DATABASE_URL="jdbc:postgresql://localhost:5432/linksphere"
-export DATABASE_USERNAME="postgres"
-export DATABASE_PASSWORD="postgrespassword"
-export DATABASE_DRIVER="org.postgresql.Driver"
-export JWT_SECRET="bXktc3VwZXItc2VjcmV0LWtleS1mb3Itand0LWF1dGhlbnRpY2F0aW9uLXByb2plY3Q="
-export FRONTEND_URL="http://localhost:3000"
-export GROQ_API_KEY="gsk_yourGroqKeyHere"
-```
+# Pull pre-built image from Docker Hub
+docker pull lavishtembhare/linksphere-backend:latest
 
-### 2. Build & Test
-```bash
-# Package application skipping context test (requires live DB envs)
-mvn clean package -DskipTests
-
-# Run complete suite with loaded environment variables
-mvn test
-```
-
-### 3. Run Locally
-```bash
-mvn spring-boot:run
-```
-The server will bind to `http://localhost:8080`.
-
----
-
-## Containerized Deployment (Docker)
-
-LinkSphere utilizes a multi-stage Docker build producing an ultra-lightweight runtime image:
-
-### Build Container Image
-```bash
-docker build -t linksphere-backend:latest .
-```
-
-### Run Container Locally
-```bash
+# Run container with your .env file
 docker run -d \
+  --name linksphere-backend \
   -p 8080:8080 \
-  --name linksphere-api \
-  -e DATABASE_URL="jdbc:postgresql://host.docker.internal:5432/linksphere" \
-  -e DATABASE_USERNAME="postgres" \
-  -e DATABASE_PASSWORD="password" \
-  -e DATABASE_DRIVER="org.postgresql.Driver" \
-  -e JWT_SECRET="dGhpcy1pcy1hLXZlcnktc2VjdXJlLTI1Ni1iaXQta2V5..." \
-  -e FRONTEND_URL="http://localhost:3000" \
-  -e GROQ_API_KEY="gsk_..." \
-  linksphere-backend:latest
+  --env-file .env \
+  lavishtembhare/linksphere-backend:latest
 ```
 
 ---
 
-## Operational Notes (Free Cloud Tiers)
+## 🔑 Environment Variables
 
-LinkSphere includes optimizations targeted at free hosting environments (e.g., Render + Neon):
-1. **Cold Start Timing:** Render free dynos sleep after 15 minutes of inactivity. When invoked, a cold start may take 30–50 seconds. Configuring `SELF_PING_URL` via cron or an external monitor mitigates spinning down.
-2. **Neon DB Scale-to-Zero:** Neon suspends idle compute nodes after 5 minutes. HikariCP is pre-tuned with proactive keepalive pings to maintain live sockets and avoid connection reset exceptions (`Broken pipe`).
-3. **Outbound Port 25/587 Blocks:** Free hosts frequently block direct SMTP connections to prevent spam relays. LinkSphere relies on cryptographic verification through password re-entry rather than SMTP-dependent verification loops.
+<details>
+<summary><b>Click to expand all required environment variables</b></summary>
+
+| Variable | Description | Example |
+| :--- | :--- | :--- |
+| `DATABASE_URL` | PostgreSQL JDBC URL | `jdbc:postgresql://host:5432/linksphere` |
+| `DATABASE_USERNAME` | Database username | `postgres` |
+| `DATABASE_PASSWORD` | Database password | `********` |
+| `DATABASE_DRIVER` | JDBC driver class | `org.postgresql.Driver` |
+| `JWT_SECRET` | Base64-encoded HMAC secret (256-bit+) | `your-base64-secret` |
+| `FRONTEND_URL` | Allowed CORS origin & 403 error redirect base | `https://linksphere.vercel.app` |
+| `GROQ_API_KEY` | Groq Cloud API key | `gsk_...` |
+| `SELF_PING_URL` | Keep-alive health endpoint URL (optional) | `https://api.example.com/health` |
+| `REDIS_HOST` | Redis hostname (no scheme or port) | `glorious-turtle-91541.upstash.io` |
+| `REDIS_PORT` | Redis TLS port | `6379` |
+| `REDIS_PASSWORD` | Redis password | `********` |
+| `KAFKA_BOOTSTRAP_SERVERS` | Kafka broker address | `broker:9092` |
+| `KAFKA_USERNAME` | Kafka SCRAM-SHA-256 username | `kafka-user` |
+| `KAFKA_PASSWORD` | Kafka SCRAM-SHA-256 password | `********` |
+| `KAFKA_CA_CERT` | PEM CA certificate (auto-normalized on boot) | `-----BEGIN CERTIFICATE-----...` |
+| `KAFKA_GROUP_ID` | Consumer group prefix *(default: `linksphere-live-clicks`)* | `linksphere-live-clicks` |
+| `TRUSTED_PROXY_HOPS` | Reverse proxy hops for `X-Forwarded-For` *(default: `1`)* | `1` |
+| `MAIL_HOST` | SMTP host | `smtp.gmail.com` or `smtp-relay.brevo.com` |
+| `MAIL_PORT` | SMTP STARTTLS port | `587` or `2525` |
+| `MAIL_USERNAME` | SMTP username | `you@gmail.com` |
+| `MAIL_APP_PASSWORD` | SMTP app password / key | `********` |
+
+</details>
 
 ---
 
-## License
+## 🧪 Testing
 
-Distributed under the MIT License. See [LICENSE](LICENSE) for more details.
+The project includes both a fast Spring Boot context test (using an in-memory **H2** database via `@ActiveProfiles("test")`) and a comprehensive **Selenium + JUnit** end-to-end test suite covering:
+
+* **`AuthFlowTest`** — Input validation, OTP brute-force lockout, resend cooldowns, JWT rotation, and logout blacklisting.
+* **`HealthAndSecurityTest`** — Security headers (`nosniff`, `DENY`), forged/`alg=none` JWT rejection across all protected routes, and CORS enforcement.
+* **`UrlApiTest`** — Link creation, async OpenGraph previews, SSRF blocking against internal/metadata IPs, analytics validation, and cross-user ownership isolation.
+* **`RedirectAndAbuseTest`** — 302 redirects, bot User-Agent suppression, per-IP rate limits, DDoS burst auto-disable, and immediate cache eviction on delete.
+* **`LiveStreamTest`** — Kafka → SSE live click delivery (human & suspicious) and max-connection eviction.
+
+```bash
+# Run Spring context test (uses H2, no external services required)
+./mvnw test -Dtest=LinkSphereBackendApplicationTests
+
+# Run full Selenium E2E suite against a running backend
+./mvnw test \
+  -Dbase.url=http://localhost:8080 \
+  -Dfrontend.url=http://localhost:5173 \
+  -Dtest.username=<verified_user> \
+  -Dtest.password=<password> \
+  -Dtest.username2=<second_user> \
+  -Dtest.password2=<password2>
+```
+
+---
+
+<div align="center">
+
+Built with ❤️ by [Lavish Tembhare](https://github.com/lavishtembhare)
+
+</div>
